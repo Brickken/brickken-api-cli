@@ -59,10 +59,19 @@ function formatHumanReadable(result: any, label?: string): string {
 		}
 
 		if (result.sent) {
-			lines.push(
-				`Send result: ${result.sent.success === false ? 'failed' : 'success'} (${result.sent.successfulTransactions ?? 0}/${result.sent.totalTransactions ?? 0})`
-			);
+			if (result.sent.nextAction === 'wait-and-retry') {
+				lines.push(`Next action: ${result.sent.nextAction}`);
+			} else {
+				lines.push(
+					`Send result: ${result.sent.success === false ? 'failed' : 'success'} (${result.sent.successfulTransactions ?? 0}/${result.sent.totalTransactions ?? 0})`
+				);
+			}
 			appendX402Summary(lines, result.sent);
+		} else if (result.nextAction) {
+			lines.push(`Next action: ${result.nextAction}`);
+			if (result.message) {
+				lines.push(result.message);
+			}
 		}
 
 		appendTokenAddressSummary(lines, result);
@@ -156,6 +165,10 @@ function appendTokenAddressSummary(lines: string[], result: any): void {
 
 export function hasLogicalFailure(result: any): boolean {
 	if (!result || typeof result !== 'object') {
+		return false;
+	}
+
+	if (result.nextAction === 'wait-and-retry') {
 		return false;
 	}
 

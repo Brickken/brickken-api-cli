@@ -2,12 +2,19 @@ import { BrickkenEnvironment, ResolvedConfig } from './types';
 
 export const SANDBOX_BASE_URL = 'https://api.sandbox.brickken.com';
 export const PRODUCTION_BASE_URL = 'https://api.brickken.com';
-export const FORGE_BASE_URL = 'https://d4aqanatl1.execute-api.eu-west-1.amazonaws.com/forge';
+export const FORGE_BASE_URL = process.env.BRICKKEN_FORGE_BASE_URL || '';
 
 export function getBaseUrlForEnvironment(env: BrickkenEnvironment): string {
 	switch (env) {
-		case 'forge':
-			return FORGE_BASE_URL;
+		case 'forge': {
+			const forgeBaseUrl = process.env.BRICKKEN_FORGE_BASE_URL || FORGE_BASE_URL;
+			if (!forgeBaseUrl) {
+				throw new Error(
+					'BRICKKEN_FORGE_BASE_URL must be set (or pass --base-url) when using --env forge.'
+				);
+			}
+			return forgeBaseUrl;
+		}
 		case 'production':
 			return PRODUCTION_BASE_URL;
 		default:
@@ -15,19 +22,18 @@ export function getBaseUrlForEnvironment(env: BrickkenEnvironment): string {
 	}
 }
 
-const KNOWN_DECIMAL_CHAIN_IDS: Record<string, string> = {
-	'1': '1',
-	'56': '38',
-	'137': '89',
-	'8453': '2105',
-	'84532': '14a34',
-	'43114': 'a86a',
-	'80002': '13882',
-	'11155111': 'aa36a7'
+const LEGACY_BARE_HEX_CHAIN_IDS: Record<string, string> = {
+	'38': '56',
+	'89': '137',
+	'2105': '8453',
+	'13882': '80002',
+	'14a34': '84532',
+	'a86a': '43114',
+	'aa36a7': '11155111'
 };
 
-export function normalizeChainId(chainId?: string): string | undefined {
-	if (!chainId) {
+export function normalizeChainId(chainId?: string | number): string | undefined {
+	if (chainId === undefined || chainId === null || chainId === '') {
 		return undefined;
 	}
 
@@ -40,15 +46,19 @@ export function normalizeChainId(chainId?: string): string | undefined {
 		if (!/^0x[0-9a-f]+$/i.test(raw)) {
 			throw new Error(`Invalid chain value "${chainId}"`);
 		}
-		return raw.slice(2);
+		return BigInt(raw).toString(10);
+	}
+
+	if (LEGACY_BARE_HEX_CHAIN_IDS[raw]) {
+		return LEGACY_BARE_HEX_CHAIN_IDS[raw];
 	}
 
 	if (/^[0-9a-f]+$/i.test(raw) && /[a-f]/i.test(raw)) {
-		return raw;
+		return BigInt(`0x${raw}`).toString(10);
 	}
 
 	if (/^[0-9]+$/.test(raw)) {
-		return KNOWN_DECIMAL_CHAIN_IDS[raw] || raw;
+		return BigInt(raw).toString(10);
 	}
 
 	throw new Error(`Invalid chain value "${chainId}"`);

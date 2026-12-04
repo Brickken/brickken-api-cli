@@ -69,13 +69,14 @@ test('dapp get sends query parameters with the configured API key', async () => 
 			'--api-key', 'dapp-key',
 			'dapp', 'get',
 			'--path', '/get-token-info',
-			'--query', 'tokenSymbol=EXMPL'
+			'--query', 'tokenSymbol=EXMPL',
+			'--query', 'chainId=11155111'
 		], { cwd: process.cwd() });
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(server.requests.length, 1);
 		assert.equal(server.requests[0].method, 'GET');
 		assert.equal(server.requests[0].pathname, '/get-token-info');
-		assert.deepEqual(server.requests[0].query, { tokenSymbol: 'EXMPL' });
+		assert.deepEqual(server.requests[0].query, { tokenSymbol: 'EXMPL', chainId: '11155111' });
 		assert.equal(server.requests[0].headers['x-api-key'], 'dapp-key');
 	} finally {
 		await server.close();

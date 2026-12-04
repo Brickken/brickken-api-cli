@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { runDirectJsonCommand } from './shared';
+import { runDirectJsonCommand, withFileOption } from './shared';
 
 const parseBoolean = (value: unknown, fieldName: string): boolean | undefined => {
 	if (value === undefined) return undefined;
@@ -17,23 +17,34 @@ export function registerKycCommands(program: Command): void {
 		.command('kyc')
 		.description('Create API-key-scoped investor KYC links');
 
-	kyc.command('create-link')
-		.description('Create or reuse an investor and return a Sumsub verification link')
-		.requiredOption('--email <email>', 'Investor email address')
-		.option('--need-kyc <true|false>', 'Whether the investor must complete KYC (default: true)')
-		.action(async (options, command) => {
-			await runDirectJsonCommand({
-				command,
-				options,
-				label: 'KYC link',
-				path: '/create-kyc-link',
-				requiresApiKey: true,
-				mapInput: input => ({
+	withFileOption(
+		kyc.command('create-link')
+			.description('Create or reuse an investor and return a Sumsub verification link')
+			.option('--email <email>', 'Investor email address')
+			.option('--need-kyc <true|false>', 'Whether the investor must complete KYC (default: true)')
+			.option('--token-symbol <symbol>', 'Optional token symbol to associate with the investor')
+			.option('--wallet-address <address>', 'Optional investor wallet address')
+	).action(async (options, command) => {
+		await runDirectJsonCommand({
+			command,
+			options,
+			label: 'KYC link',
+			path: '/create-kyc-link',
+			requiresApiKey: true,
+			mapInput: input => {
+				if (!input.email) {
+					throw new Error('email is required for kyc create-link. Pass --email or include email in --file.');
+				}
+
+				return {
 					email: input.email,
 					...(input.needKyc === undefined
 						? {}
-						: { needKyc: parseBoolean(input.needKyc, 'needKyc') })
-				})
-			});
+						: { needKyc: parseBoolean(input.needKyc, 'needKyc') }),
+					...(input.tokenSymbol === undefined ? {} : { tokenSymbol: input.tokenSymbol }),
+					...(input.walletAddress === undefined ? {} : { walletAddress: input.walletAddress })
+				};
+			}
 		});
+	});
 }

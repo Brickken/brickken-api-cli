@@ -4,10 +4,11 @@ import {
 	requestJson,
 	executePreparedResponse,
 	cleanInput,
+	normalizeTransactions,
+	signTransactionsLocally,
 	ResolvedConfig,
 	JsonRequestOptions
 } from '../internal/core';
-import { signTransactionsLocally } from '../internal/core';
 import { resolveCliConfig } from '../cli-config';
 import { hasLogicalFailure, printResult } from '../output';
 
@@ -41,7 +42,7 @@ export function withExecuteOption(command: Command): Command {
 export function withExecutionModeOption(command: Command): Command {
 	return command.addOption(
 		new Option('--execution-mode <mode>', 'Execution mode for the send step')
-			.choices(['client-signed', 'brickken-relayed'])
+			.choices(['client-signed', 'client-broadcast', 'brickken-relayed'])
 	);
 }
 
@@ -177,8 +178,8 @@ export async function runLocalSigningCommand(params: {
 		);
 	}
 
-	const transactions = Array.isArray(commandInput.transactions)
-		? commandInput.transactions
+	const transactions = commandInput.transactions
+		? normalizeTransactions(commandInput.transactions)
 		: [commandInput.transaction || commandInput];
 
 	const { signerAddress, signedTransactions } = await signTransactionsLocally(

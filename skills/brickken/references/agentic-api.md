@@ -6,7 +6,7 @@ Base URLs:
 
 | Environment | URL |
 | --- | --- |
-| Forge | `https://d4aqanatl1.execute-api.eu-west-1.amazonaws.com/forge` |
+| Forge | Configured via `BRICKKEN_FORGE_BASE_URL` or `--base-url` |
 | Sandbox | `https://api.sandbox.brickken.com` |
 | Production | `https://api.brickken.com` |
 
@@ -28,11 +28,13 @@ Never hardcode x402 asset, amount, recipient, or network. Read them from `PAYMEN
 ```json
 {
   "email": "investor@example.com",
-  "needKyc": true
+  "needKyc": true,
+  "tokenSymbol": "EXMPL",
+  "walletAddress": "0xInvestorWallet"
 }
 ```
 
-Creating a link can create the investor record and send an invitation. Treat the returned URL as sensitive and do not log or commit it.
+`tokenSymbol` and `walletAddress` are optional. Creating a link can create the investor record and send an invitation. In Sandbox direct-approval mode (`needKyc: false`), the response may return `url: null`, `invitationSent: false`, and a `temporaryPassword`. Treat `url` and `temporaryPassword` as sensitive and do not log or commit them.
 
 ## Agent Getters
 

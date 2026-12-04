@@ -216,7 +216,7 @@ test('prepareBodyForMethod maps ramsGrantMandate with normalized actions', () =>
 	});
 
 	assert.equal(body.method, 'ramsGrantMandate');
-	assert.equal(body.chainId, 'aa36a7');
+	assert.equal(body.chainId, '11155111');
 	assert.deepEqual(body.actions, ['0x23b872dd', '0xa9059cbb']);
 	assert.equal(body.agent, AGENT_WALLET.address);
 	assert.equal(body.principal, PRINCIPAL_WALLET.address);
@@ -327,7 +327,7 @@ test('rams grant prepares a ramsGrantMandate body with normalized chainId and ac
 
 		const body = server.requests[0].body;
 		assert.equal(body.method, 'ramsGrantMandate');
-		assert.equal(body.chainId, 'aa36a7');
+		assert.equal(body.chainId, '11155111');
 		assert.deepEqual(body.actions, ['0x23b872dd', '0xa9059cbb']);
 		assert.equal(body.agent, AGENT_WALLET.address);
 		assert.equal(body.principal, PRINCIPAL_WALLET.address);
@@ -444,7 +444,7 @@ test('rams execute drops executionMode coming from a --file payload', async () =
 
 		const body = server.requests[0].body;
 		assert.equal(body.method, 'ramsExecute');
-		assert.equal(body.chainId, 'aa36a7');
+		assert.equal(body.chainId, '11155111');
 		assert.equal(body.asset, ASSET_ADDRESS);
 		assert.equal(body.from, PRINCIPAL_WALLET.address);
 		assert.equal(body.to, AGENT_WALLET.address);
@@ -504,7 +504,7 @@ test('rams inspect issues a GET /rams/mandate with the expected query string', a
 		assert.equal(server.requests[0].pathname, '/rams/mandate');
 		assert.equal(server.requests[0].headers['x-api-key'], 'rams-read-key');
 		assert.deepEqual(server.requests[0].query, {
-			chainId: 'aa36a7',
+			chainId: '11155111',
 			agent: AGENT_WALLET.address,
 			principal: PRINCIPAL_WALLET.address,
 			agentMandateAddress: AGENT_MANDATE_ADDRESS
@@ -654,7 +654,7 @@ test('rams sign fetches typed data, signs locally, and the signature recovers to
 		assert.equal(server.requests[0].method, 'GET');
 		assert.equal(server.requests[0].pathname, '/rams/typed-data/grant-mandate');
 		assert.equal(server.requests[0].headers['x-api-key'], 'rams-typed-data-key');
-		assert.equal(server.requests[0].query.chainId, 'aa36a7');
+		assert.equal(server.requests[0].query.chainId, '11155111');
 		assert.equal(server.requests[0].query.agent, AGENT_WALLET.address);
 		assert.equal(server.requests[0].query.principal, PRINCIPAL_WALLET.address);
 		assert.equal(server.requests[0].query.validUntil, '1789000000');

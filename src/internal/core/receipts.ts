@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { ResolvedConfig } from './types';
 
-const SEPOLIA_CHAIN_ID = 'aa36a7';
+const SEPOLIA_CHAIN_IDS = new Set(['11155111', 'aa36a7']);
 const DEFAULT_SEPOLIA_RPC_URL = 'https://ethereum-sepolia-rpc.publicnode.com';
 const DEFAULT_RECEIPT_POLL_INTERVAL_MS = 5000;
 const DEFAULT_RECEIPT_TIMEOUT_MS = 180000;
@@ -68,7 +68,7 @@ export function resolveReceiptRpcUrl(
 	}
 
 	const normalizedChainId = String(chainId || '').trim().toLowerCase().replace(/^0x/, '');
-	if (normalizedChainId === SEPOLIA_CHAIN_ID) {
+	if (SEPOLIA_CHAIN_IDS.has(normalizedChainId)) {
 		return DEFAULT_SEPOLIA_RPC_URL;
 	}
 

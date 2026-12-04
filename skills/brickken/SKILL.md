@@ -33,7 +33,7 @@ Never ask the user to paste secrets into chat. Use environment variable placehol
 - `BRICKKEN_API_KEY`: required for Dapp API and KYC link creation. The CLI sends it for Dapp requests and client-controlled transaction requests when configured. It is optional for Agentic API and RAMS reads/writes that support x402, which fall back to x402 when it is absent. Relayed sends always use x402.
 - `BRICKKEN_PRIVATE_KEY` / `BKN_PRIVATE_KEY`: Agentic API x402 payment signing and transaction signing. Never print it.
 - `BRICKKEN_RPC_URL` / `BKN_RPC_URL`: optional receipt lookup RPC, especially for `create-token --execute`.
-- `BRICKKEN_ENV`: `forge`, `sandbox`, or `production`. Default CLI environment is `sandbox`; `forge` targets `https://d4aqanatl1.execute-api.eu-west-1.amazonaws.com/forge`.
+- `BRICKKEN_ENV`: `forge`, `sandbox`, or `production`. Default CLI environment is `sandbox`; `forge` requires `BRICKKEN_FORGE_BASE_URL` or `--base-url`.
 - The BKN faucet accepts exactly one of API key or private key. Preserve its returned UUID v4 for retries; generate a new UUID for each new logical claim.
 
 ## Execution Workflow
@@ -62,7 +62,7 @@ Equivalent CLI flow:
 ```bash
 export BRICKKEN_API_KEY=...
 brickken tx prepare --method newTokenization --file new-tokenization.json --json
-brickken dapp get --path /get-token-info --query tokenSymbol=EXMPL --json
+brickken dapp get --path /get-token-info --query tokenSymbol=EXMPL --query chainId=11155111 --json
 ```
 
 Agentic CLI execution flow:
@@ -72,22 +72,15 @@ export BRICKKEN_PRIVATE_KEY=0x...
 brickken agent register --chain 11155111 --signer-address 0x... --name "Agent" --description "..." --image https://example.com/agent.png --execute --json
 ```
 
-MCP configuration flow:
+Hosted MCP authentication & configuration flow:
+
+- Send `x-api-key` in the MCP client HTTP headers (never pass a `privateKey` to `configure` or in chat).
+- Hosted MCP prepares unsigned transactions for client-side signing; submit signed payloads or client-broadcast `{ txId, txHash }` via `send_transactions`.
+- Do not request `brickken-relayed` on the standard hosted MCP (relayed execution is restricted to the Base MCP / x402 relayed flow).
 
 ```json
 {
-  "env": "sandbox",
-  "apiKey": "YOUR_BRICKKEN_API_KEY"
-}
-```
-
-or:
-
-```json
-{
-  "env": "sandbox",
-  "privateKey": "0xYOUR_PRIVATE_KEY",
-  "apiKey": ""
+  "env": "sandbox"
 }
 ```
 
