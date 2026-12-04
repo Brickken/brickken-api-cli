@@ -480,10 +480,8 @@ export function prepareBodyForMethod(method: string, input: RecordLike): RecordL
 		case 'createToken':
 			return mapCreateTokenInput(input);
 		case 'agentMintToken':
-		case 'mintToken':
 			return mapMintTokenInput(input);
 		case 'agentBurnToken':
-		case 'burnToken':
 			return mapBurnTokenInput(input);
 		case 'agentTransferToken':
 			return mapTransferTokenInput(input);

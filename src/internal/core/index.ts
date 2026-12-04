@@ -10,6 +10,7 @@ export {
 	FORGE_BASE_URL
 } from './config';
 export {
+	normalizeTransactions,
 	signTransactionsLocally,
 	executePreparedResponse,
 	getExpectedSignerAddress

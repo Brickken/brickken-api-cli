@@ -6,11 +6,16 @@ MCP endpoint for clients that require the transport URL: `https://mcp.brickken.c
 
 ## Client Config
 
+Authenticate to the hosted MCP using the `x-api-key` HTTP header. Never pass raw private keys into MCP configuration or chat prompts.
+
 ```json
 {
   "mcpServers": {
     "brickken": {
-      "url": "https://mcp.brickken.com/"
+      "url": "https://mcp.brickken.com/",
+      "headers": {
+        "x-api-key": "YOUR_BRICKKEN_API_KEY"
+      }
     }
   }
 }
@@ -20,26 +25,20 @@ If the client requires the exact MCP transport endpoint, use `/mcp`.
 
 ## Session Config
 
-API-key mode:
+Use `configure` only to select the target environment (`sandbox` or `production`). Do not pass `privateKey` in `configure`; hosted MCP enforces client-side signing and never holds user signing keys.
 
 ```json
 {
-  "env": "production",
-  "apiKey": "YOUR_BRICKKEN_API_KEY"
+  "env": "sandbox"
 }
 ```
 
-x402/private-key mode:
+Use `get_config` after `configure`. It returns non-secret session metadata (`env`, `baseUrl`, `hasApiKey`).
 
-```json
-{
-  "env": "sandbox",
-  "privateKey": "0xYOUR_PRIVATE_KEY",
-  "apiKey": ""
-}
-```
+## Signing and Execution Policy
 
-Use `get_config` after `configure`. It returns `env`, `baseUrl`, `hasApiKey`, and `hasPrivateKey`, not secret values.
+- **Client-side signing only**: Hosted MCP write tools return prepared unsigned transaction payloads (`txId`, `transactions`). Sign transactions locally with your wallet/CLI (`brickken tx sign`), then either submit `{ txId, signedTransactions }` (`client-signed`) or broadcast directly and reconcile `{ txId, txHash }` (`client-broadcast`) via `send_transactions`.
+- **No `brickken-relayed` on standard hosted MCP**: Relayed execution (`executionMode: "brickken-relayed"`) is not supported on the standard hosted MCP server; it is available only through the dedicated Base MCP / x402 relayed flow.
 
 ## Tools
 
@@ -72,8 +71,8 @@ RAMS tools — Regulated Agent Mandate Standard (ERC-8226), Sepolia only:
 - reads: `rams_get_mandate`, `rams_can_execute`, `rams_get_status`, `rams_check_compliance`, `rams_get_executor_action`
 - EIP-712: `rams_get_typed_data`
 
-Agent tools auto-sign/send when the session has a private key. If no API key is configured, eligible agentic calls use x402.
+Write tools return prepared unsigned transactions for client-side signing (never send `privateKey` to the hosted MCP). Submit `{ txId, signedTransactions }` or `{ txId, txHash }` (`client-broadcast`) via `send_transactions`.
 
-Agent getters accept API-key or x402 authentication. In x402 mode, `get_agents` requires `chainId` and `ownerWalletAddress`, and the payment signer must match the owner wallet. `create_kyc_link` always requires an API key; treat the returned Sumsub URL as sensitive.
+`create_kyc_link` always requires an API key (`x-api-key` header) and accepts optional `tokenSymbol` and `walletAddress`; treat any returned Sumsub `url` or Sandbox `temporaryPassword` as sensitive.
 
-RAMS reads and typed-data fetches use the session API key when one is configured; otherwise the session private key pays for the call through x402. `rams_get_typed_data` also signs the returned envelope when the session private key matches the expected principal; otherwise it returns the envelope with a warning for external signing. Only the four lifecycle tools accept `brickken-relayed`; omit `signerAddress` in that mode. The remaining RAMS writes are client-signed only.
+RAMS reads and typed-data fetches authenticate with the `x-api-key` header on the hosted MCP. `rams_get_typed_data` returns the EIP-712 typed-data envelope for local client-side signing. Do not use `brickken-relayed` on the standard hosted MCP (relayed execution is restricted to the Base MCP / x402 relayed flow).

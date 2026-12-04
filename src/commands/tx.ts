@@ -46,9 +46,10 @@ export function registerTxCommands(program: Command): void {
 
 	withFileOption(
 		tx.command('send')
-			.description('Send signed transactions to Brickken API')
+			.description('Send signed transactions or reconcile client-broadcast tx hashes with Brickken API')
 			.option('--tx-id <value>', 'Prepared transaction ID', collectValues, [])
 			.option('--signed-tx <value>', 'Signed transaction hex', collectValues, [])
+			.option('--tx-hash <hash>', 'Already-broadcast blockchain transaction hash for client-broadcast reconciliation')
 	).action(async (options, command) => {
 		await runDirectJsonCommand({
 			command,
@@ -56,18 +57,30 @@ export function registerTxCommands(program: Command): void {
 			label: 'Transaction send',
 			path: '/send-transactions',
 			resolveAuth: data => ({
-				// Signed client-controlled transactions use an API key when configured;
+				// Signed and client-broadcast transactions use an API key when configured;
 				// relayed calls carry unsigned call data and must use x402 instead.
 				apiKeyOrX402Auth: !data.transactions
 			}),
 			mapInput: (input) => {
 				const txIds = input.txId;
 				const signedTransactions = input.signedTx || input.signedTransactions;
+				const txHash = input.txHash || input.hash;
 
 				if (input.transactions) {
 					return {
 						txId: Array.isArray(input.txId) ? input.txId[0] : input.txId,
 						transactions: input.transactions
+					};
+				}
+
+				if (txHash !== undefined) {
+					if (signedTransactions !== undefined) {
+						throw new Error('Provide either --tx-hash (client-broadcast) or --signed-tx (client-signed), not both');
+					}
+
+					return {
+						txId: Array.isArray(txIds) && txIds.length === 1 ? txIds[0] : txIds,
+						txHash
 					};
 				}
 
@@ -90,9 +103,10 @@ export function registerTxCommands(program: Command): void {
 		.description('Get transaction status')
 		.option('--hash <hash>', 'Actual blockchain transaction hash')
 		.option('--tx-hash <hash>', 'Alias for --hash')
+		.option('--tx-id <txId>', 'Prepared transaction ID')
 		.action(async (options, command) => {
-			if (!options.hash && !options.txHash) {
-				throw new Error('Either --hash or --tx-hash is required for tx status');
+			if (!options.hash && !options.txHash && !options.txId) {
+				throw new Error('At least one of --hash, --tx-hash, or --tx-id is required for tx status');
 			}
 
 			await runInfoCommand({
@@ -102,7 +116,8 @@ export function registerTxCommands(program: Command): void {
 				path: '/get-transaction-status',
 				supportsX402: true,
 				buildQuery: (input) => ({
-					hash: input.hash || input.txHash
+					hash: input.hash || input.txHash,
+					txId: input.txId
 				})
 			});
 		});

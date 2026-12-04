@@ -32,7 +32,8 @@ Aliases:
 | `BRICKKEN_PRIVATE_KEY` | `BKN_PRIVATE_KEY` | x402 + transaction signing |
 | `BRICKKEN_RPC_URL` | `BKN_RPC_URL` | Receipt polling |
 | `BRICKKEN_BASE_URL` | `BKN_BASE_URL` | API base override |
-| `BRICKKEN_ENV` | `BKN_ENV` | `forge`, `sandbox`, or `production` (`forge` targets `https://d4aqanatl1.execute-api.eu-west-1.amazonaws.com/forge`) |
+| `BRICKKEN_FORGE_BASE_URL` | — | Forge environment base URL (required with `--env forge` unless `--base-url` is passed) |
+| `BRICKKEN_ENV` | `BKN_ENV` | `forge`, `sandbox`, or `production` |
 
 Global flags: `--env`, `--base-url`, `--api-key`, `--private-key`, `--rpc-url`, `--env-file`, `--json`.
 
@@ -66,25 +67,45 @@ The CLI generates and returns a UUID v4 when omitted. Use a new UUID for a new c
 | `brickken transfer` | `agentTransferToken` | Transfer token |
 | `brickken transfer-from` | `agentTransferFromToken` | Transfer through allowance |
 | `brickken approve` | `agentApproveToken` | Approve allowance |
-| `brickken tx prepare --method <method>` | any | Raw prepare/execute |
-| `brickken tx sign` | local | Sign prepared tx JSON |
-| `brickken tx send` | `/send-transactions` | Send signed tx |
-| `brickken tx status` | `/get-transaction-status` | Poll status |
+| `brickken tx prepare --method <method>` | any | Raw prepare/execute (`--execution-mode client-signed\|client-broadcast\|brickken-relayed`) |
+| `brickken tx sign` | local | Sign prepared tx JSON (single-object or array `transactions`) |
+| `brickken tx send` | `/send-transactions` | Send signed tx (`--signed-tx`) or reconcile client-broadcast (`--tx-hash`) |
+| `brickken tx status` | `/get-transaction-status` | Poll status by `--hash` / `--tx-hash` or `--tx-id` |
 | `brickken skill path` | local | Print the bundled Brickken skill path |
 | `brickken skill install` | local | Copy the bundled skill into a skills directory |
 
 ### Dapp API transaction and read commands
 
-Use `brickken tx prepare --method <method>` for Dapp API transaction methods. The command forwards the backend payload and sends `x-api-key` when `BRICKKEN_API_KEY` or `BKN_API_KEY` is configured. Sign the returned transactions with `brickken tx sign`, then submit them with `brickken tx send`.
+Use `brickken tx prepare --method <method>` for Dapp API transaction methods. The command preserves Dapp method names (including `mintToken`, `burnToken`, and `transferFrom` without rewriting them to agent-token methods), normalizes `chainId` to canonical decimal strings, forwards the backend payload, and sends `x-api-key` when `BRICKKEN_API_KEY` or `BKN_API_KEY` is configured. Sign the returned single-object or array `transactions` with `brickken tx sign`, then either submit signed payloads (`brickken tx send --tx-id <id> --signed-tx <hex>`) or reconcile an already-broadcast transaction (`brickken tx send --tx-id <id> --tx-hash <hash>`). Poll status with `brickken tx status --hash <hash>` or `brickken tx status --tx-id <id>`.
 
-Supported Dapp transaction methods include `newTokenization`, `newSto`, `newInvest`, `claimTokens`, `closeOffer`, `mintToken`, `whitelist`, `burnToken`, `transferFrom`, `transferTo`, `approve`, and `dividendDistribution`.
+Supported Dapp transaction methods include `newTokenization`, `newSto`, `newInvest`, `claimTokens`, `closeOffer`, `partialWithdraw`, `offchainReport`, `mintToken`, `whitelist`, `burnToken`, `transferFrom`, `transferTo`, `approve`, `dividendDistribution`, and `claimDividends`.
 
-Use `brickken dapp get` for API-key-authenticated read endpoints:
+Protocol V2 notes:
+
+- `newTokenization`: 11 `tokenType` values (`FUND` and `REVENUE_SHARE` deploy as `STO7943`; `DEBT` and `BILL_FACTORING` require `supplyCap` and `debtInterestRate`), rejects `preMints`/`initialHolders`, returns a single-object `transactions` payload, and requires approving `feeToken`/`feeAmount` to `factoryAddress`.
+- `newSto`: requires published Subscription Agreement + By-laws via multipart `PATCH /patch-token-docs`; executes in stages (`tokenSetup` -> HTTP `202` `nextAction: "wait-and-retry"` -> retry for `issuance`).
+- Resolve V2 spenders (`factoryAddress`, `universalEscrowAddress`, `paymentHandlerAddress`) from `GET /get-network-info`.
+- `burnToken` requires `BURNER_ROLE` (`403` otherwise); `dividendDistribution` is `STO7943`-only.
+
+Use `brickken dapp get` for API-key-authenticated read endpoints (always pass `chainId` together with `tokenSymbol` on `/get-token-info`):
 
 ```bash
 brickken dapp get \
   --path /get-token-info \
   --query tokenSymbol=EXMPL \
+  --query chainId=11155111 \
+  --json
+```
+
+Check allowance with `GET /get-allowance`:
+
+```bash
+brickken dapp get \
+  --path /get-allowance \
+  --query tokenSymbol=EXMPL \
+  --query ownerAddress=0xOwnerWallet \
+  --query spenderAddress=0xSpenderAddress \
+  --query chainId=11155111 \
   --json
 ```
 
@@ -131,14 +152,26 @@ Values are raw base units. `max` and `unlimited` are accepted for uint256 caps. 
 
 High-level commands are prepare-only by default. With an API key, client-controlled requests use API-key authentication; without one, eligible Agentic API and RAMS requests use x402. Add `--execute` to prepare, sign, and send in one step. Relayed sends always use x402. Add `--json` for automation.
 
-KYC link creation requires `--email`; `--need-kyc` accepts `true` or `false` and defaults to `true` on the API. Agent detail and transaction calls require either `--agent-uuid`, or `--agent-id` with `--chain`. Agent list accepts `--chain`, `--owner-wallet-address`, `--limit`, and `--offset`. In x402 mode, both owner filters are required and the payment signer must match the owner wallet. Limits are 1-100 and offsets are non-negative.
+KYC link creation requires `--email` (or `email` in `--file`), accepts optional `--need-kyc <true|false>` (defaults to `true` on the API), `--token-symbol <symbol>`, and `--wallet-address <address>`. In Sandbox direct-approval mode (`--need-kyc false`), the response can return `url: null`, `invitationSent: false`, and `temporaryPassword`. Agent detail and transaction calls require either `--agent-uuid`, or `--agent-id` with `--chain`. Agent list accepts `--chain`, `--owner-wallet-address`, `--limit`, and `--offset`. In x402 mode, both owner filters are required and the payment signer must match the owner wallet. Limits are 1-100 and offsets are non-negative.
 
 ## Examples
 
 Create a KYC link:
 
 ```bash
-brickken kyc create-link --email investor@example.com --need-kyc true --json
+brickken kyc create-link \
+  --email investor@example.com \
+  --need-kyc true \
+  --token-symbol EXMPL \
+  --wallet-address 0xInvestorWallet \
+  --json
+```
+
+Reconcile a client-broadcast transaction and poll status by `txId`:
+
+```bash
+brickken tx send --tx-id 0xPreparedTxId --tx-hash 0xBroadcastTxHash --json
+brickken tx status --tx-id 0xPreparedTxId --json
 ```
 
 Read an agent and its transactions:

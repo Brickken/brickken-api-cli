@@ -16,9 +16,24 @@ const ALT_PRIVATE_KEY = ALT_WALLET.privateKey;
 const ERC20_TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const ZERO_ADDRESS_TOPIC = '0x0000000000000000000000000000000000000000000000000000000000000000';
 
-test('Forge resolves to the feature environment API base URL', () => {
-	assert.equal(core.FORGE_BASE_URL, 'https://d4aqanatl1.execute-api.eu-west-1.amazonaws.com/forge');
-	assert.equal(core.getBaseUrlForEnvironment('forge'), core.FORGE_BASE_URL);
+test('Forge resolves from BRICKKEN_FORGE_BASE_URL and errors clearly when unset', () => {
+	const previous = process.env.BRICKKEN_FORGE_BASE_URL;
+	try {
+		delete process.env.BRICKKEN_FORGE_BASE_URL;
+		assert.throws(
+			() => core.getBaseUrlForEnvironment('forge'),
+			/BRICKKEN_FORGE_BASE_URL/
+		);
+
+		process.env.BRICKKEN_FORGE_BASE_URL = 'https://forge.example.com/api';
+		assert.equal(core.getBaseUrlForEnvironment('forge'), 'https://forge.example.com/api');
+	} finally {
+		if (previous === undefined) {
+			delete process.env.BRICKKEN_FORGE_BASE_URL;
+		} else {
+			process.env.BRICKKEN_FORGE_BASE_URL = previous;
+		}
+	}
 });
 
 function buildTransaction({ nonce, from = TEST_WALLET.address }) {
@@ -101,7 +116,13 @@ function runCli(args, { cwd, env }) {
 	});
 }
 
-async function startMockServer({ preparedResponse, sendResponse }) {
+async function startMockServer({
+	preparedResponse,
+	preparedStatus = 200,
+	sendResponse,
+	sendStatus = 200,
+	statusResponse
+}) {
 	const requests = [];
 
 	const server = http.createServer((req, res) => {
@@ -111,23 +132,32 @@ async function startMockServer({ preparedResponse, sendResponse }) {
 		req.on('end', () => {
 			const rawBody = Buffer.concat(chunks).toString('utf8');
 			const parsedBody = rawBody ? JSON.parse(rawBody) : undefined;
+			const url = new URL(req.url, 'http://127.0.0.1');
 
 			requests.push({
 				method: req.method,
 				url: req.url,
+				pathname: url.pathname,
+				query: Object.fromEntries(url.searchParams.entries()),
 				headers: req.headers,
 				body: parsedBody
 			});
 
-			if (req.method === 'POST' && req.url === '/prepare-transactions') {
-				res.writeHead(200, { 'Content-Type': 'application/json' });
+			if (req.method === 'POST' && url.pathname === '/prepare-transactions') {
+				res.writeHead(preparedStatus, { 'Content-Type': 'application/json' });
 				res.end(JSON.stringify(preparedResponse));
 				return;
 			}
 
-			if (req.method === 'POST' && req.url === '/send-transactions') {
-				res.writeHead(200, { 'Content-Type': 'application/json' });
+			if (req.method === 'POST' && url.pathname === '/send-transactions') {
+				res.writeHead(sendStatus, { 'Content-Type': 'application/json' });
 				res.end(JSON.stringify(sendResponse));
+				return;
+			}
+
+			if (req.method === 'GET' && url.pathname === '/get-transaction-status' && statusResponse !== undefined) {
+				res.writeHead(200, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify(statusResponse));
 				return;
 			}
 
@@ -150,7 +180,7 @@ async function startMockServer({ preparedResponse, sendResponse }) {
 	};
 }
 
-async function startRpcMockServer(receiptsByHash) {
+async function startRpcMockServer(receiptsByHash, broadcastHash) {
 	const requests = [];
 
 	const server = http.createServer((req, res) => {
@@ -170,6 +200,18 @@ async function startRpcMockServer(receiptsByHash) {
 						jsonrpc: '2.0',
 						id: parsedBody.id,
 						result: receiptsByHash[txHash] || null
+					})
+				);
+				return;
+			}
+
+			if (req.method === 'POST' && parsedBody?.method === 'eth_sendRawTransaction' && broadcastHash) {
+				res.writeHead(200, { 'Content-Type': 'application/json' });
+				res.end(
+					JSON.stringify({
+						jsonrpc: '2.0',
+						id: parsedBody.id,
+						result: broadcastHash
 					})
 				);
 				return;
@@ -206,7 +248,7 @@ test('mapAgentTransferOwnershipInput produces an agentTransferOwnership prepare 
 	assert.equal(body.method, 'agentTransferOwnership');
 	assert.equal(body.agentUuid, 'agent-uuid-99');
 	assert.equal(body.newOwner, ALT_WALLET.address);
-	assert.equal(body.chainId, 'aa36a7');
+	assert.equal(body.chainId, '11155111');
 	assert.equal(body.signerAddress, TEST_WALLET.address);
 	assert.equal(body.gasLimit, '500000');
 	// It must not invent fields that belong to set-wallet.
@@ -227,14 +269,40 @@ test('mapAgentTransferOwnershipInput threads executionMode when provided', () =>
 
 	assert.equal(body.method, 'agentTransferOwnership');
 	assert.equal(body.executionMode, 'brickken-relayed');
-	assert.equal(body.chainId, '14a34');
+	assert.equal(body.chainId, '84532');
 });
 
-test('normalizeChainId maps Base Sepolia decimal 84532 to internal hex code 14a34', () => {
-	assert.equal(core.normalizeChainId('84532'), '14a34');
-	// Sanity: the other confirmed Base/Sepolia mappings remain stable.
-	assert.equal(core.normalizeChainId('8453'), '2105');
-	assert.equal(core.normalizeChainId('11155111'), 'aa36a7');
+test('normalizeChainId emits canonical decimal chain IDs from decimal, 0x-hex, and legacy bare hex', () => {
+	assert.equal(core.normalizeChainId('11155111'), '11155111');
+	assert.equal(core.normalizeChainId('0xaa36a7'), '11155111');
+	assert.equal(core.normalizeChainId('aa36a7'), '11155111');
+	assert.equal(core.normalizeChainId('84532'), '84532');
+	assert.equal(core.normalizeChainId('0x14a34'), '84532');
+	assert.equal(core.normalizeChainId('14a34'), '84532');
+	assert.equal(core.normalizeChainId('8453'), '8453');
+	assert.equal(core.normalizeChainId('0x2105'), '8453');
+	assert.equal(core.normalizeChainId('2105'), '8453');
+	assert.equal(core.normalizeChainId('137'), '137');
+	assert.equal(core.normalizeChainId('0x89'), '137');
+	assert.equal(core.normalizeChainId('89'), '137');
+	assert.equal(core.normalizeChainId('80002'), '80002');
+	assert.equal(core.normalizeChainId('0x13882'), '80002');
+	assert.equal(core.normalizeChainId('13882'), '80002');
+	assert.equal(core.normalizeChainId('56'), '56');
+	assert.equal(core.normalizeChainId('0x38'), '56');
+	assert.equal(core.normalizeChainId('38'), '56');
+	assert.equal(core.normalizeChainId('1'), '1');
+	assert.equal(core.normalizeChainId('0x1'), '1');
+	assert.equal(core.normalizeChainId('43114'), '43114');
+	assert.equal(core.normalizeChainId('0xa86a'), '43114');
+	assert.equal(core.normalizeChainId('a86a'), '43114');
+});
+
+test('resolveReceiptRpcUrl resolves default Sepolia RPC for both decimal 11155111 and legacy aa36a7', () => {
+	assert.match(core.resolveReceiptRpcUrl({}, '11155111'), /^https:\/\//);
+	assert.match(core.resolveReceiptRpcUrl({}, 'aa36a7'), /^https:\/\//);
+	assert.match(core.resolveReceiptRpcUrl({}, '0xaa36a7'), /^https:\/\//);
+	assert.equal(core.resolveReceiptRpcUrl({}, '84532'), undefined);
 });
 
 test('tx prepare --execution-mode brickken-relayed --execute sends a relayed send body', async () => {
@@ -302,7 +370,7 @@ test('tx prepare --execution-mode brickken-relayed --execute sends a relayed sen
 		const prepareBody = server.requests[0].body;
 		assert.equal(prepareBody.method, 'agentTransferOwnership');
 		assert.equal(prepareBody.executionMode, 'brickken-relayed');
-		assert.equal(prepareBody.chainId, '14a34');
+		assert.equal(prepareBody.chainId, '84532');
 		assert.equal(prepareBody.newOwner, ALT_WALLET.address);
 		assert.equal(prepareBody.agentUuid, 'agent-uuid-relayed');
 
@@ -378,7 +446,7 @@ test('top-level create-token prepares agentCreateToken with the configured API k
 		assert.equal(server.requests[0].url, '/prepare-transactions');
 		assert.equal(server.requests[0].headers['x-api-key'], 'from-process-env');
 		assert.equal(server.requests[0].body.method, 'agentCreateToken');
-		assert.equal(server.requests[0].body.chainId, 'aa36a7');
+		assert.equal(server.requests[0].body.chainId, '11155111');
 		assert.equal(server.requests[0].body.ownerEmail, 'owner@example.com');
 		assert.equal(server.requests[0].body.symbol, 'RAGT');
 	} finally {
@@ -437,7 +505,7 @@ test('tx prepares and sends a legacy Dapp method with the configured API key', a
 		assert.equal(server.requests[0].headers['x-payment'], undefined);
 		assert.equal(server.requests[1].headers['x-payment'], undefined);
 		assert.equal(server.requests[0].body.method, 'newTokenization');
-		assert.equal(server.requests[0].body.chainId, 'aa36a7');
+		assert.equal(server.requests[0].body.chainId, '11155111');
 		assert.equal(server.requests[0].body.tokenizerEmail, 'issuer@example.com');
 	} finally {
 		await server.close();
@@ -1304,6 +1372,412 @@ test('tx prepare --execute fails when the configured private key does not match 
 		assert.match(result.stderr, /does not match expected signer/i);
 	} finally {
 		await server.close();
+		await fs.rm(workspace, { recursive: true, force: true });
+	}
+});
+
+test('prepareBodyForMethod preserves Dapp mintToken, burnToken, and transferFrom without rewriting', () => {
+	const mintBody = core.prepareBodyForMethod('mintToken', {
+		chainId: '11155111',
+		signerAddress: TEST_WALLET.address,
+		tokenSymbol: 'EXMPL',
+		userToMint: ALT_WALLET.address,
+		investorEmail: 'investor@example.com',
+		amount: '250'
+	});
+	assert.equal(mintBody.method, 'mintToken');
+	assert.equal(mintBody.chainId, '11155111');
+	assert.equal(mintBody.tokenSymbol, 'EXMPL');
+	assert.equal(mintBody.userToMint, ALT_WALLET.address);
+	assert.equal(mintBody.investorEmail, 'investor@example.com');
+	assert.equal(mintBody.amount, '250');
+
+	const burnBody = core.prepareBodyForMethod('burnToken', {
+		chainId: '0xaa36a7',
+		signerAddress: TEST_WALLET.address,
+		tokenSymbol: 'EXMPL',
+		userToBurn: ALT_WALLET.address,
+		amount: '50'
+	});
+	assert.equal(burnBody.method, 'burnToken');
+	assert.equal(burnBody.chainId, '11155111');
+	assert.equal(burnBody.tokenSymbol, 'EXMPL');
+	assert.equal(burnBody.userToBurn, ALT_WALLET.address);
+	assert.equal(burnBody.amount, '50');
+
+	const transferFromBody = core.prepareBodyForMethod('transferFrom', {
+		chainId: '84532',
+		signerAddress: TEST_WALLET.address,
+		tokenSymbol: 'EXMPL',
+		from: TEST_WALLET.address,
+		to: ALT_WALLET.address,
+		amount: '10'
+	});
+	assert.equal(transferFromBody.method, 'transferFrom');
+	assert.equal(transferFromBody.chainId, '84532');
+	assert.equal(transferFromBody.from, TEST_WALLET.address);
+	assert.equal(transferFromBody.to, ALT_WALLET.address);
+});
+
+test('tx prepare --method mintToken and burnToken forward Dapp payloads cleanly', async () => {
+	const workspace = await createTempWorkspace();
+	const envFile = await writeEnvFile(workspace);
+	const mintFile = await writeJsonFile(workspace, 'dapp-mint.json', {
+		chainId: '11155111',
+		signerAddress: TEST_WALLET.address,
+		tokenSymbol: 'EXMPL',
+		userToMint: ALT_WALLET.address,
+		investorEmail: 'investor@example.com',
+		amount: '100'
+	});
+	const burnFile = await writeJsonFile(workspace, 'dapp-burn.json', {
+		chainId: '11155111',
+		signerAddress: TEST_WALLET.address,
+		tokenSymbol: 'EXMPL',
+		userToBurn: ALT_WALLET.address,
+		amount: '25'
+	});
+	const server = await startMockServer({
+		preparedResponse: {
+			txId: '0xdapp-tx',
+			transactions: buildTransaction({ nonce: 20 })
+		},
+		sendResponse: { success: true }
+	});
+
+	try {
+		const mintResult = await runCli(
+			[
+				'tx', 'prepare',
+				'--method', 'mintToken',
+				'--file', mintFile,
+				'--env-file', envFile,
+				'--base-url', server.baseUrl,
+				'--api-key', 'dapp-key'
+			],
+			{ cwd: workspace, env: {} }
+		);
+		assert.equal(mintResult.status, 0, mintResult.stderr);
+		assert.equal(server.requests[0].body.method, 'mintToken');
+		assert.equal(server.requests[0].body.userToMint, ALT_WALLET.address);
+		assert.equal(server.requests[0].body.investorEmail, 'investor@example.com');
+		assert.equal(server.requests[0].body.tokenSymbol, 'EXMPL');
+
+		const burnResult = await runCli(
+			[
+				'tx', 'prepare',
+				'--method', 'burnToken',
+				'--file', burnFile,
+				'--env-file', envFile,
+				'--base-url', server.baseUrl,
+				'--api-key', 'dapp-key'
+			],
+			{ cwd: workspace, env: {} }
+		);
+		assert.equal(burnResult.status, 0, burnResult.stderr);
+		assert.equal(server.requests[1].body.method, 'burnToken');
+		assert.equal(server.requests[1].body.userToBurn, ALT_WALLET.address);
+		assert.equal(server.requests[1].body.tokenSymbol, 'EXMPL');
+	} finally {
+		await server.close();
+		await fs.rm(workspace, { recursive: true, force: true });
+	}
+});
+
+test('tx sign signs a single-object prepared.transactions payload (V2 newTokenization shape)', async () => {
+	const workspace = await createTempWorkspace();
+	const envFile = await writeEnvFile(workspace);
+	const preparedFile = await writeJsonFile(workspace, 'prepared-single.json', {
+		txId: '0xv2-new-tokenization',
+		transactions: buildTransaction({ nonce: 21 })
+	});
+
+	try {
+		const result = await runCli(
+			['tx', 'sign', '--file', preparedFile, '--env-file', envFile],
+			{
+				cwd: workspace,
+				env: { BRICKKEN_PRIVATE_KEY: TEST_PRIVATE_KEY }
+			}
+		);
+		assert.equal(result.status, 0, result.stderr);
+		const output = JSON.parse(result.stdout);
+		assert.equal(output.signerAddress, TEST_WALLET.address);
+		assert.equal(typeof output.signedTransaction, 'string');
+		assert.ok(output.signedTransaction.startsWith('0x'));
+	} finally {
+		await fs.rm(workspace, { recursive: true, force: true });
+	}
+});
+
+test('tx send supports client-broadcast reconciliation via --tx-hash and via --file', async () => {
+	const workspace = await createTempWorkspace();
+	const envFile = await writeEnvFile(workspace);
+	const broadcastHash = `0x${'f'.repeat(64)}`;
+	const reconcileFile = await writeJsonFile(workspace, 'reconcile.json', {
+		txId: '0xreconcile-file-id',
+		txHash: broadcastHash
+	});
+	const server = await startMockServer({
+		preparedResponse: {},
+		sendResponse: {
+			success: true,
+			totalTransactions: 1,
+			successfulTransactions: 1,
+			failedTransactions: 0
+		}
+	});
+
+	try {
+		const flagResult = await runCli(
+			[
+				'tx', 'send',
+				'--tx-id', '0xreconcile-flag-id',
+				'--tx-hash', broadcastHash,
+				'--env-file', envFile,
+				'--base-url', server.baseUrl,
+				'--api-key', 'dapp-key'
+			],
+			{ cwd: workspace, env: {} }
+		);
+		assert.equal(flagResult.status, 0, flagResult.stderr);
+		assert.deepEqual(server.requests[0].body, {
+			txId: '0xreconcile-flag-id',
+			txHash: broadcastHash
+		});
+		assert.equal(server.requests[0].headers['x-api-key'], 'dapp-key');
+
+		const fileResult = await runCli(
+			[
+				'tx', 'send',
+				'--file', reconcileFile,
+				'--env-file', envFile,
+				'--base-url', server.baseUrl,
+				'--api-key', 'dapp-key'
+			],
+			{ cwd: workspace, env: {} }
+		);
+		assert.equal(fileResult.status, 0, fileResult.stderr);
+		assert.deepEqual(server.requests[1].body, {
+			txId: '0xreconcile-file-id',
+			txHash: broadcastHash
+		});
+	} finally {
+		await server.close();
+		await fs.rm(workspace, { recursive: true, force: true });
+	}
+});
+
+test('tx prepare --execution-mode client-broadcast --execute signs and broadcasts via RPC or returns reconciliation guidance', async () => {
+	const workspace = await createTempWorkspace();
+	const envFile = await writeEnvFile(workspace);
+	const inputFile = await writeJsonFile(workspace, 'client-broadcast.json', {
+		chainId: '11155111',
+		signerAddress: TEST_WALLET.address,
+		tokenSymbol: 'EXMPL'
+	});
+	const broadcastHash = `0x${'9'.repeat(64)}`;
+	const server = await startMockServer({
+		preparedResponse: {
+			txId: '0xclient-broadcast-id',
+			transactions: buildTransaction({ nonce: 22 })
+		},
+		sendResponse: {
+			success: true,
+			totalTransactions: 1,
+			successfulTransactions: 1,
+			failedTransactions: 0
+		}
+	});
+	const rpc = await startRpcMockServer({}, broadcastHash);
+
+	try {
+		// Without --rpc-url: signs locally and returns guidance without calling /send-transactions.
+		const guidanceResult = await runCli(
+			[
+				'tx', 'prepare',
+				'--method', 'newTokenization',
+				'--execution-mode', 'client-broadcast',
+				'--file', inputFile,
+				'--env-file', envFile,
+				'--base-url', server.baseUrl,
+				'--api-key', 'dapp-key',
+				'--execute'
+			],
+			{
+				cwd: workspace,
+				env: { BRICKKEN_PRIVATE_KEY: TEST_PRIVATE_KEY }
+			}
+		);
+		assert.equal(guidanceResult.status, 0, guidanceResult.stderr);
+		assert.equal(server.requests.length, 1);
+		const guidanceOutput = JSON.parse(guidanceResult.stdout);
+		assert.equal(guidanceOutput.nextAction, 'broadcast-and-reconcile');
+		assert.equal(guidanceOutput.signedTransactions.length, 1);
+		assert.match(guidanceOutput.message, /tx send --tx-id 0xclient-broadcast-id --tx-hash/);
+
+		// With --rpc-url: signs, broadcasts via eth_sendRawTransaction, and reconciles { txId, txHash }.
+		const broadcastResult = await runCli(
+			[
+				'tx', 'prepare',
+				'--method', 'newTokenization',
+				'--execution-mode', 'client-broadcast',
+				'--file', inputFile,
+				'--env-file', envFile,
+				'--base-url', server.baseUrl,
+				'--api-key', 'dapp-key',
+				'--rpc-url', rpc.baseUrl,
+				'--execute'
+			],
+			{
+				cwd: workspace,
+				env: { BRICKKEN_PRIVATE_KEY: TEST_PRIVATE_KEY }
+			}
+		);
+		assert.equal(broadcastResult.status, 0, broadcastResult.stderr);
+		assert.equal(rpc.requests.length, 1);
+		assert.equal(rpc.requests[0].method, 'eth_sendRawTransaction');
+		assert.equal(server.requests.length, 3);
+		assert.deepEqual(server.requests[2].body, {
+			txId: '0xclient-broadcast-id',
+			txHash: broadcastHash
+		});
+		const broadcastOutput = JSON.parse(broadcastResult.stdout);
+		assert.equal(broadcastOutput.txHash, broadcastHash);
+		assert.equal(broadcastOutput.sent.success, true);
+	} finally {
+		await rpc.close();
+		await server.close();
+		await fs.rm(workspace, { recursive: true, force: true });
+	}
+});
+
+test('tx status supports --tx-id and --hash', async () => {
+	const workspace = await createTempWorkspace();
+	const envFile = await writeEnvFile(workspace);
+	const server = await startMockServer({
+		preparedResponse: {},
+		sendResponse: {},
+		statusResponse: { status: 'confirmed' }
+	});
+
+	try {
+		const byTxId = await runCli(
+			[
+				'tx', 'status',
+				'--tx-id', '0xstatus-tx-id',
+				'--env-file', envFile,
+				'--base-url', server.baseUrl,
+				'--api-key', 'dapp-key'
+			],
+			{ cwd: workspace, env: {} }
+		);
+		assert.equal(byTxId.status, 0, byTxId.stderr);
+		assert.deepEqual(server.requests[0].query, { txId: '0xstatus-tx-id' });
+
+		const byHash = await runCli(
+			[
+				'tx', 'status',
+				'--hash', `0x${'1'.repeat(64)}`,
+				'--env-file', envFile,
+				'--base-url', server.baseUrl,
+				'--api-key', 'dapp-key'
+			],
+			{ cwd: workspace, env: {} }
+		);
+		assert.equal(byHash.status, 0, byHash.stderr);
+		assert.deepEqual(server.requests[1].query, { hash: `0x${'1'.repeat(64)}` });
+
+		const missingBoth = await runCli(
+			['tx', 'status', '--env-file', envFile, '--base-url', server.baseUrl],
+			{ cwd: workspace, env: {} }
+		);
+		assert.notEqual(missingBoth.status, 0);
+		assert.match(missingBoth.stderr, /--tx-id/);
+	} finally {
+		await server.close();
+		await fs.rm(workspace, { recursive: true, force: true });
+	}
+});
+
+test('tx prepare --execute handles HTTP 202 wait-and-retry cleanly on prepare and send', async () => {
+	const workspace = await createTempWorkspace();
+	const envFile = await writeEnvFile(workspace);
+	const inputFile = await writeJsonFile(workspace, 'new-sto.json', {
+		chainId: '11155111',
+		signerAddress: TEST_WALLET.address,
+		tokenSymbol: 'EXMPL'
+	});
+
+	// Case 1: 202 wait-and-retry returned from /prepare-transactions
+	const prepareWaitServer = await startMockServer({
+		preparedStatus: 202,
+		preparedResponse: {
+			status: 'pending',
+			stage: 'tokenSetup',
+			nextAction: 'wait-and-retry',
+			message: 'Token setup transaction is still indexing; retry newSto shortly.'
+		},
+		sendResponse: {}
+	});
+
+	// Case 2: 202 wait-and-retry returned from /send-transactions
+	const sendWaitServer = await startMockServer({
+		preparedResponse: {
+			txId: '0xsto-setup-tx',
+			stage: 'tokenSetup',
+			transactions: buildTransaction({ nonce: 23 })
+		},
+		sendStatus: 202,
+		sendResponse: {
+			status: 'pending',
+			stage: 'tokenSetup',
+			nextAction: 'wait-and-retry'
+		}
+	});
+
+	try {
+		const prepareWaitResult = await runCli(
+			[
+				'tx', 'prepare',
+				'--method', 'newSto',
+				'--file', inputFile,
+				'--env-file', envFile,
+				'--base-url', prepareWaitServer.baseUrl,
+				'--api-key', 'dapp-key',
+				'--execute'
+			],
+			{ cwd: workspace, env: {} }
+		);
+		assert.equal(prepareWaitResult.status, 0, prepareWaitResult.stderr);
+		assert.equal(prepareWaitServer.requests.length, 1);
+		const prepareWaitOutput = JSON.parse(prepareWaitResult.stdout);
+		assert.equal(prepareWaitOutput.nextAction, 'wait-and-retry');
+		assert.equal(prepareWaitOutput.prepared.stage, 'tokenSetup');
+
+		const sendWaitResult = await runCli(
+			[
+				'tx', 'prepare',
+				'--method', 'newSto',
+				'--file', inputFile,
+				'--env-file', envFile,
+				'--base-url', sendWaitServer.baseUrl,
+				'--api-key', 'dapp-key',
+				'--execute'
+			],
+			{
+				cwd: workspace,
+				env: { BRICKKEN_PRIVATE_KEY: TEST_PRIVATE_KEY }
+			}
+		);
+		assert.equal(sendWaitResult.status, 0, sendWaitResult.stderr);
+		assert.equal(sendWaitServer.requests.length, 2);
+		const sendWaitOutput = JSON.parse(sendWaitResult.stdout);
+		assert.equal(sendWaitOutput.nextAction, 'wait-and-retry');
+		assert.equal(sendWaitOutput.sent.nextAction, 'wait-and-retry');
+	} finally {
+		await prepareWaitServer.close();
+		await sendWaitServer.close();
 		await fs.rm(workspace, { recursive: true, force: true });
 	}
 });

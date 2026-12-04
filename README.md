@@ -91,12 +91,13 @@ brickken tx prepare \
   --json
 ```
 
-Read token information:
+Read token information (always pass `chainId` with `tokenSymbol`):
 
 ```bash
 brickken dapp get \
   --path /get-token-info \
   --query tokenSymbol=EXMPL \
+  --query chainId=11155111 \
   --json
 ```
 
@@ -119,7 +120,7 @@ export WALLET="0xYourWallet"
 export BRICKKEN_RPC_URL="https://ethereum-sepolia-rpc.publicnode.com"
 ```
 
-The CLI accepts chain identifiers as decimal or hex-like values. For example, Sepolia can be passed as `11155111` or `aa36a7`.
+The CLI accepts chain identifiers as decimal, `0x`-prefixed hex, or legacy bare hex values and normalizes them to canonical decimal chain IDs (for example, `11155111`, `0xaa36a7`, and `aa36a7` all normalize to `11155111`).
 
 Sanity checks:
 
@@ -347,14 +348,18 @@ The high-level `create-token`, `mint`, `burn`, `transfer`, `transfer-from`, and 
 
 ## KYC and Agent Getters
 
-Create or reuse an investor and return a Sumsub verification link. This command always requires `BRICKKEN_API_KEY`:
+Create or reuse an investor and return a Sumsub verification link. This command always requires `BRICKKEN_API_KEY` and supports optional `--token-symbol`, `--wallet-address`, and `--file`:
 
 ```bash
 brickken kyc create-link \
   --email investor@example.com \
   --need-kyc true \
+  --token-symbol EXMPL \
+  --wallet-address 0xInvestorWallet \
   --json
 ```
+
+In Sandbox direct-approval flows (`--need-kyc false`), the response may return `url: null`, `invitationSent: false`, and a `temporaryPassword`. Treat both `url` and `temporaryPassword` as sensitive.
 
 List agents visible to the API key, then fetch a profile and its transaction history:
 
@@ -490,12 +495,25 @@ brickken tx sign --file prepared.json --json
 brickken tx send --tx-id 0xPreparedTxId --signed-tx 0xSignedRawTx --json
 ```
 
+To reconcile a transaction you already broadcast directly to an RPC node (`client-broadcast` mode), pass `--tx-hash` (or a `--file` containing `{ txId, txHash }`):
+
+```bash
+brickken tx send --tx-id 0xPreparedTxId --tx-hash 0xBroadcastTxHash --json
+```
+
+To check transaction status by either hash or prepared `txId`:
+
+```bash
+brickken tx status --hash 0xBroadcastTxHash --json
+brickken tx status --tx-id 0xPreparedTxId --json
+```
+
 | Command | Purpose | Typical usage |
 | --- | --- | --- |
-| `brickken tx prepare` | Prepare a raw transaction payload | Agentic methods and custom API V2 methods |
-| `brickken tx sign` | Sign a transaction locally | Manual debugging and step-by-step flows |
-| `brickken tx send` | Send signed transaction payloads | Manual debugging and step-by-step flows |
-| `brickken tx status` | Look up a broadcast transaction by hash | Post-send tracking |
+| `brickken tx prepare` | Prepare a raw transaction payload | Agentic methods and Dapp Protocol V2 methods (`--execution-mode client-signed\|client-broadcast\|brickken-relayed`) |
+| `brickken tx sign` | Sign a transaction locally | Manual debugging and step-by-step flows (supports single-object or array `transactions`) |
+| `brickken tx send` | Send signed transactions or reconcile `{ txId, txHash }` | Manual debugging, `client-signed`, and `client-broadcast` reconciliation |
+| `brickken tx status` | Look up a transaction by `--hash` / `--tx-hash` or `--tx-id` | Post-send tracking |
 
 For `brickken tx prepare --execute`, the CLI:
 
@@ -519,7 +537,7 @@ Keep using the explicit `tx sign` / `tx send` path when you want full manual con
 
 Global flags:
 
-- `--env <forge|sandbox|production>` (`forge` resolves to `https://d4aqanatl1.execute-api.eu-west-1.amazonaws.com/forge`)
+- `--env <forge|sandbox|production>` (`forge` resolves from `BRICKKEN_FORGE_BASE_URL` or `--base-url`)
 - `--base-url <url>`
 - `--api-key <key>`
 - `--private-key <key>`
@@ -532,6 +550,7 @@ Environment variables:
 - `BRICKKEN_API_KEY` or `BKN_API_KEY` (Dapp API, KYC, faucet, agent getters, and RAMS reads/typed-data; also client-controlled transaction requests when configured)
 - `BRICKKEN_PRIVATE_KEY` or `BKN_PRIVATE_KEY`
 - `BRICKKEN_BASE_URL` or `BKN_BASE_URL`
+- `BRICKKEN_FORGE_BASE_URL` (required when using `--env forge` without `--base-url`)
 - `BRICKKEN_RPC_URL` or `BKN_RPC_URL`
 - `BRICKKEN_ENV` or `BKN_ENV`
 
